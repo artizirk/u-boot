@@ -900,6 +900,16 @@ static void mvsata_ide_conf_mbus_windows(void)
 	}
 }
 
+static void sata_mv_free_queues(struct mv_priv *priv)
+{
+	free(priv->crqb_alloc);
+	priv->crqb_alloc = NULL;
+	priv->request = NULL;
+	free(priv->crpb_alloc);
+	priv->crpb_alloc = NULL;
+	priv->response = NULL;
+}
+
 static int sata_mv_init_sata(struct udevice *dev, int port)
 {
 	struct mv_priv *priv = dev_get_plat(dev);
@@ -928,6 +938,7 @@ static int sata_mv_init_sata(struct udevice *dev, int port)
 				  CRPB_ALIGN);
 	if (!priv->crpb_alloc) {
 		printf("Unable to allocate memory for response queue\n");
+		sata_mv_free_queues(priv);
 		return -ENOMEM;
 	}
 	memset(priv->crpb_alloc, 0,
@@ -949,6 +960,7 @@ static int sata_mv_init_sata(struct udevice *dev, int port)
 	mv_reset_port(dev, port);
 
 	if (probe_port(dev, port)) {
+		sata_mv_free_queues(priv);
 		priv->link = 0;
 		return -ENODEV;
 	}
@@ -1016,6 +1028,8 @@ static int sata_mv_scan_sata(struct udevice *dev, int port)
 	/* Start up */
 	mv_start_edma_engine(dev, port);
 
+	free(id);
+
 	return 0;
 }
 
@@ -1080,6 +1094,7 @@ static int sata_mv_probe(struct udevice *dev)
 		ret = sata_mv_init_sata(blk, i);
 		if (ret) {
 			debug("%s: Failed to init bus\n", __func__);
+			device_unbind(blk);
 			continue;
 		}
 
@@ -1087,17 +1102,27 @@ static int sata_mv_probe(struct udevice *dev)
 		ret = sata_mv_scan_sata(blk, i);
 		if (ret) {
 			debug("%s: Failed to scan bus\n", __func__);
+			sata_mv_free_queues(priv);
+			device_unbind(blk);
 			continue;
 		}
 
-		ret = blk_probe_or_unbind(dev);
-		if (ret < 0)
-			/* TODO: undo create */
+		ret = device_probe(blk);
+		if (ret) {
+			debug("%s: Failed to probe block device\n", __func__);
+			mv_stop_edma_engine(blk, i);
+			sata_mv_free_queues(priv);
+			device_unbind(blk);
 			continue;
+		}
 
 		ret = bootdev_setup_for_sibling_blk(blk, "sata_bootdev");
 		if (ret) {
 			printf("%s: Failed to create bootdev\n", __func__);
+			mv_stop_edma_engine(blk, i);
+			device_remove(blk, DM_REMOVE_NORMAL);
+			sata_mv_free_queues(priv);
+			device_unbind(blk);
 			continue;
 		}
 

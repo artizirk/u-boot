@@ -1,0 +1,7 @@
+IX2-200 BOARD
+M:	Arti Zirk <arti.zirk@gmail.com>
+S:	Maintained
+F:	arch/arm/dts/kirkwood-iomega_ix2_200-u-boot.dtsi
+F:	board/iomega/ix2-200/
+F:	include/configs/ix2-200.h
+F:	configs/ix2-200_defconfig

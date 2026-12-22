@@ -96,6 +96,12 @@ config TARGET_ICONNECT
 	select KW88F6281
 	select KIRKWOOD_COMMON
 
+config TARGET_IX2_200
+	bool "Iomega StorCenter ix2-200"
+	select FEROCEON_88FR131
+	select KW88F6281
+	select KIRKWOOD_COMMON
+
 config TARGET_KM_KIRKWOOD
 	bool "KM Kirkwood Board"
 	select FEROCEON_88FR131
@@ -188,6 +194,7 @@ source "board/cloudengines/pogo_e02/Kconfig"
 source "board/cloudengines/pogo_v4/Kconfig"
 source "board/d-link/dns325/Kconfig"
 source "board/iomega/iconnect/Kconfig"
+source "board/iomega/ix2-200/Kconfig"
 source "board/LaCie/net2big_v2/Kconfig"
 source "board/LaCie/netspace_v2/Kconfig"
 source "board/raidsonic/ib62x0/Kconfig"

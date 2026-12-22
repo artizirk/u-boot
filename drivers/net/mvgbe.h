@@ -475,6 +475,7 @@ struct mvgbe_device {
 	struct mvgbe_txdesc *p_txdesc;
 	struct mvgbe_rxdesc *p_rxdesc;
 	struct mvgbe_rxdesc *p_rxdesc_curr;
+	struct mvgbe_rxdesc *p_rxdesc_pending;
 	u8 *p_rxbuf;
 	u8 *p_aligned_txbuf;
 

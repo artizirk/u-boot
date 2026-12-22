@@ -381,6 +381,28 @@ static void port_uc_addr_set(struct mvgbe_device *dmvgbe, u8 *p_addr)
 	port_uc_addr(regs, p_addr[5], ACCEPT_MAC_ADDR);
 }
 
+#ifdef CONFIG_ARM64
+static inline void mvgbe_rx_dma_wmb(void)
+{
+	wmb();
+}
+#else
+/* CP15 DSB; code must run in ARM state even for Thumb-1 builds. */
+static noinline __attribute__((target("arm"))) void mvgbe_rx_dma_wmb(void)
+{
+	asm volatile("mcr p15, 0, %0, c7, c10, 4" : : "r" (0) : "memory");
+}
+#endif
+
+static void mvgbe_rx_desc_rearm(struct mvgbe_rxdesc *p_rx_desc)
+{
+	p_rx_desc->buf_size = PKTSIZE_ALIGN;
+	p_rx_desc->byte_cnt = 0;
+	mvgbe_rx_dma_wmb();
+	p_rx_desc->cmd_sts =
+		MVGBE_BUFFER_OWNED_BY_DMA | MVGBE_RX_EN_INTERRUPT;
+}
+
 /*
  * mvgbe_init_rx_desc_ring - Curve a Rx chain desc list and buffer in memory.
  */
@@ -392,20 +414,17 @@ static void mvgbe_init_rx_desc_ring(struct mvgbe_device *dmvgbe)
 	/* initialize the Rx descriptors ring */
 	p_rx_desc = dmvgbe->p_rxdesc;
 	for (i = 0; i < RINGSZ; i++) {
-		p_rx_desc->cmd_sts =
-			MVGBE_BUFFER_OWNED_BY_DMA | MVGBE_RX_EN_INTERRUPT;
-		p_rx_desc->buf_size = PKTSIZE_ALIGN;
-		p_rx_desc->byte_cnt = 0;
 		p_rx_desc->buf_ptr = dmvgbe->p_rxbuf + i * PKTSIZE_ALIGN;
 		if (i == (RINGSZ - 1))
 			p_rx_desc->nxtdesc_p = dmvgbe->p_rxdesc;
-		else {
+		else
 			p_rx_desc->nxtdesc_p = (struct mvgbe_rxdesc *)
 				((u32) p_rx_desc + MV_RXQ_DESC_ALIGNED_SIZE);
-			p_rx_desc = p_rx_desc->nxtdesc_p;
-		}
+		mvgbe_rx_desc_rearm(p_rx_desc);
+		p_rx_desc = p_rx_desc->nxtdesc_p;
 	}
 	dmvgbe->p_rxdesc_curr = dmvgbe->p_rxdesc;
+	dmvgbe->p_rxdesc_pending = NULL;
 }
 
 static int __mvgbe_init(struct mvgbe_device *dmvgbe, u8 *enetaddr,
@@ -486,6 +505,7 @@ static void __mvgbe_halt(struct mvgbe_device *dmvgbe)
 	MVGBE_REG_WR(regs->ice, 0);
 	MVGBE_REG_WR(regs->pim, 0);
 	MVGBE_REG_WR(regs->peim, 0);
+	dmvgbe->p_rxdesc_pending = NULL;
 }
 
 static int mvgbe_write_hwaddr(struct udevice *dev)
@@ -563,6 +583,11 @@ static int __mvgbe_recv(struct mvgbe_device *dmvgbe, uchar **packetp)
 
 	*packetp = NULL;
 
+	if (dmvgbe->p_rxdesc_pending) {
+		mvgbe_rx_desc_rearm(dmvgbe->p_rxdesc_pending);
+		dmvgbe->p_rxdesc_pending = NULL;
+	}
+
 	/* wait untill rx packet available or timeout */
 	do {
 		if (timeout < MVGBE_PHY_SMI_TIMEOUT)
@@ -599,6 +624,10 @@ static int __mvgbe_recv(struct mvgbe_device *dmvgbe, uchar **packetp)
 		printf("Err..(%s) Dropping packet with errors\n",
 			__func__);
 
+	} else if (p_rxdesc_curr->byte_cnt <= RX_BUF_OFFSET) {
+		debug("%s: Dropping packet with invalid length %u\n",
+		      __func__, p_rxdesc_curr->byte_cnt);
+
 	} else {
 		/* !!! call higher layer processing */
 		debug("%s: Sending Received packet to"
@@ -611,18 +640,36 @@ static int __mvgbe_recv(struct mvgbe_device *dmvgbe, uchar **packetp)
 
 		*packetp = data;
 	}
+
 	/*
-	 * free these descriptors and point next in the ring
+	 * Point the next receive at the next descriptor in the ring.  If a
+	 * packet is being returned, keep its descriptor owned by software
+	 * until free_pkt() is called; otherwise DMA may immediately reuse the
+	 * buffer and overwrite the packet while the network stack reads it.
 	 */
-	p_rxdesc_curr->cmd_sts =
-		MVGBE_BUFFER_OWNED_BY_DMA | MVGBE_RX_EN_INTERRUPT;
-	p_rxdesc_curr->buf_size = PKTSIZE_ALIGN;
-	p_rxdesc_curr->byte_cnt = 0;
+	if (*packetp) {
+		dmvgbe->p_rxdesc_pending = p_rxdesc_curr;
+	} else {
+		mvgbe_rx_desc_rearm(p_rxdesc_curr);
+	}
 
 	rxdesc_curr_addr = (u32)&dmvgbe->p_rxdesc_curr;
 	writel((unsigned)p_rxdesc_curr->nxtdesc_p, rxdesc_curr_addr);
 
 	return rx_bytes;
+}
+
+static int mvgbe_free_pkt(struct udevice *dev, uchar *packet, int length)
+{
+	struct mvgbe_device *dmvgbe = dev_get_priv(dev);
+	struct mvgbe_rxdesc *p_rxdesc = dmvgbe->p_rxdesc_pending;
+
+	if (p_rxdesc) {
+		mvgbe_rx_desc_rearm(p_rxdesc);
+		dmvgbe->p_rxdesc_pending = NULL;
+	}
+
+	return 0;
 }
 
 #if defined(CONFIG_PHYLIB)
@@ -768,6 +815,7 @@ static const struct eth_ops mvgbe_ops = {
 	.start		= mvgbe_start,
 	.send		= mvgbe_send,
 	.recv		= mvgbe_recv,
+	.free_pkt	= mvgbe_free_pkt,
 	.stop		= mvgbe_stop,
 	.write_hwaddr	= mvgbe_write_hwaddr,
 };

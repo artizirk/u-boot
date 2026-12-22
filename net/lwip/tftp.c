@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (C) 2024 Linaro Ltd. */
 
+#include <bootstage.h>
 #include <command.h>
 #include <console.h>
 #include <display_options.h>
@@ -828,6 +829,28 @@ out:
 	return ret;
 }
 
+static int tftp_download(int argc, char *const argv[], struct net_lwip_ctx *net)
+{
+	int ret;
+
+	bootstage_mark_name(BOOTSTAGE_KERNELREAD_START, "tftp_start");
+	bootstage_mark_name(BOOTSTAGE_ID_NET_START, "tftp_net_start");
+	ret = do_tftp(argc, argv, TFTP_DOWNLOAD, net);
+	if (ret) {
+		if (ret == CMD_RET_USAGE)
+			bootstage_error(BOOTSTAGE_ID_NET_START);
+		else
+			bootstage_error(BOOTSTAGE_ID_NET_NETLOOP_OK);
+	} else if (!net_boot_file_size) {
+		bootstage_error(BOOTSTAGE_ID_NET_LOADED);
+	} else {
+		bootstage_mark_name(BOOTSTAGE_ID_NET_LOADED, "tftp_loaded");
+	}
+	bootstage_mark_name(BOOTSTAGE_KERNELREAD_STOP, "tftp_done");
+
+	return ret;
+}
+
 /**
  * net_lwip_tftp_download() - Attempt autoload using the caller's runtime
  * @net: Active attachment with configured addressing and DHCP already retired
@@ -843,14 +866,14 @@ out:
  */
 int net_lwip_tftp_download(struct net_lwip_ctx *net, int argc, char *const argv[])
 {
-	return do_tftp(argc, argv, TFTP_DOWNLOAD, net);
+	return tftp_download(argc, argv, net);
 }
 
 int do_tftpb(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 {
 	int ret;
 
-	ret = do_tftp(argc, argv, TFTP_DOWNLOAD, NULL);
+	ret = tftp_download(argc, argv, NULL);
 	if (ret || !net_boot_file_size)
 		return ret;
 	/* The transfer's callbacks and runtime attachment are already gone. */

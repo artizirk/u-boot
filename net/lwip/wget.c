@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (C) 2024 Linaro Ltd. */
 
+#include <bootstage.h>
 #include <command.h>
 #include <console.h>
 #include <display_options.h>
@@ -409,6 +410,7 @@ int wget_do_request(ulong dst_addr, char *uri)
 	struct net_lwip_ctx net = {};
 	struct wget_ctx ctx;
 	bool is_https;
+	bool started = false;
 	int ret;
 
 	ctx.daddr = dst_addr;
@@ -421,20 +423,32 @@ int wget_do_request(ulong dst_addr, char *uri)
 	ctx.hash_count = 0;
 	ctx.aborted = false;
 
+	bootstage_mark_name(BOOTSTAGE_ID_NET_START, "wget_start");
 	ret = parse_url(uri, ctx.server_name, &ctx.port, &ctx.path, &is_https);
 	if (ret)
-		return ret;
+		goto err;
 
 	ret = net_lwip_start(&net, NET_LWIP_ADDR_ENV_STRICT);
 	if (ret)
-		return ret;
+		goto err;
+	started = true;
 
 	if (!wget_info)
 		wget_info = &default_wget_info;
 
 	ret = wget_handle_request(&ctx, is_https, &net);
+	if (ret)
+		goto err;
 
+	bootstage_mark_name(BOOTSTAGE_ID_NET_LOADED, "wget_loaded");
 	net_lwip_stop(&net);
+
+	return 0;
+
+err:
+	bootstage_error(BOOTSTAGE_ID_NET_NETLOOP_OK);
+	if (started)
+		net_lwip_stop(&net);
 
 	return ret;
 }

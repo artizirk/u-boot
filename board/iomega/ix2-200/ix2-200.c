@@ -13,6 +13,7 @@
 #include <dm.h>
 #include <init.h>
 #include <led.h>
+#include <wdt.h>
 #include <asm/arch/cpu.h>
 #include <asm/arch/mpp.h>
 #include <asm/arch/soc.h>
@@ -110,6 +111,15 @@ int board_init(void)
 	gd->bd->bi_boot_params = mvebu_sdram_bar(0) + 0x100;
 
 	return 0;
+}
+
+void board_quiesce_devices(void)
+{
+	struct udevice *dev;
+
+	/* Give Linux the full watchdog timeout at handoff. */
+	if (!uclass_get_device(UCLASS_WDT, 0, &dev))
+		wdt_reset(dev);
 }
 
 void show_boot_progress(int val)

@@ -302,7 +302,10 @@ static int orion_wdt_probe(struct udevice *dev)
 			priv->clk_rate = 25000000;
 	}
 
-	plat->max_timeout_ms = lldiv((u64)U32_MAX * 1000, priv->clk_rate);
+	/* Floor to whole seconds so DIV_ROUND_UP(timeout_ms, 1000) cannot
+	 * overflow the 32-bit counter with clk_rate * timeout.
+	 */
+	plat->max_timeout_ms = ((u64)U32_MAX / priv->clk_rate) * 1000;
 
 	return 0;
 }

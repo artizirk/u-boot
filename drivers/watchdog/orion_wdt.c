@@ -14,6 +14,7 @@
 
 #include <dm.h>
 #include <clk.h>
+#include <div64.h>
 #include <log.h>
 #include <wdt.h>
 #include <linux/bitops.h>
@@ -36,6 +37,10 @@ struct orion_wdt_priv {
 #define RSTOUT_MASK_BIT			BIT(10)
 #define WDT_ENABLE_BIT			BIT(8)
 
+#define ORION_RSTOUT_ENABLE_BIT		BIT(1)
+#define ORION_WDT_ENABLE_BIT		BIT(4)
+#define ORION_WDT_COUNTER_OFFSET	0x24
+
 #define TIMER_CTRL			0x0000
 #define TIMER_A370_STATUS		0x04
 
@@ -55,6 +60,49 @@ static int orion_wdt_reset(struct udevice *dev)
 	/* Reload watchdog duration */
 	writel(priv->clk_rate * priv->timeout,
 	       priv->reg + priv->wdt_counter_offset);
+
+	return 0;
+}
+
+static int orion_data_wdt_start(struct udevice *dev, u64 timeout_ms,
+				ulong flags)
+{
+	struct orion_wdt_priv *priv = dev_get_priv(dev);
+	u32 reg;
+
+	priv->timeout = DIV_ROUND_UP(timeout_ms, 1000);
+
+	/* Set watchdog duration */
+	writel(priv->clk_rate * priv->timeout,
+	       priv->reg + priv->wdt_counter_offset);
+
+	/* Enable watchdog timer */
+	reg = readl(priv->reg + TIMER_CTRL);
+	reg |= ORION_WDT_ENABLE_BIT;
+	writel(reg, priv->reg + TIMER_CTRL);
+
+	/* Enable reset on watchdog */
+	reg = readl(priv->rstout);
+	reg |= ORION_RSTOUT_ENABLE_BIT;
+	writel(reg, priv->rstout);
+
+	return 0;
+}
+
+static int orion_data_wdt_stop(struct udevice *dev)
+{
+	struct orion_wdt_priv *priv = dev_get_priv(dev);
+	u32 reg;
+
+	/* Disable reset on watchdog */
+	reg = readl(priv->rstout);
+	reg &= ~ORION_RSTOUT_ENABLE_BIT;
+	writel(reg, priv->rstout);
+
+	/* Disable watchdog timer */
+	reg = readl(priv->reg + TIMER_CTRL);
+	reg &= ~ORION_WDT_ENABLE_BIT;
+	writel(reg, priv->reg + TIMER_CTRL);
 
 	return 0;
 }
@@ -212,6 +260,10 @@ static int orion_wdt_of_to_plat(struct udevice *dev)
 				  &priv->wdt_counter_offset))
 		goto err;
 
+	/* The Orion/Kirkwood DT reg size (0x28) is not the counter offset. */
+	if (device_is_compatible(dev, "marvell,orion-wdt"))
+		priv->wdt_counter_offset = ORION_WDT_COUNTER_OFFSET;
+
 	if (!save_reg_from_ofdata(dev, 1, &priv->rstout, NULL))
 		goto err;
 
@@ -229,16 +281,28 @@ err:
 static int orion_wdt_probe(struct udevice *dev)
 {
 	struct orion_wdt_priv *priv = dev_get_priv(dev);
+	struct wdt_uc_plat *plat = dev_get_uclass_plat(dev);
 	int ret;
 
 	debug("%s: Probing wdt%u\n", __func__, dev_seq(dev));
 	orion_wdt_stop(dev);
 
-	ret = clk_get_by_name(dev, "fixed", &priv->clk);
-	if (!ret)
-		priv->clk_rate = clk_get_rate(&priv->clk);
-	else
+	if (device_is_compatible(dev, "marvell,orion-wdt")) {
+		/* Orion/Kirkwood has no DM clock driver; use the SoC TCLK. */
+#ifdef CFG_SYS_TCLK
+		priv->clk_rate = CFG_SYS_TCLK;
+#else
 		priv->clk_rate = 25000000;
+#endif
+	} else {
+		ret = clk_get_by_name(dev, "fixed", &priv->clk);
+		if (!ret)
+			priv->clk_rate = clk_get_rate(&priv->clk);
+		else
+			priv->clk_rate = 25000000;
+	}
+
+	plat->max_timeout_ms = lldiv((u64)U32_MAX * 1000, priv->clk_rate);
 
 	return 0;
 }
@@ -247,6 +311,11 @@ static const struct wdt_ops orion_wdt_ops = {
 	.start = orion_wdt_start,
 	.reset = orion_wdt_reset,
 	.stop = orion_wdt_stop,
+};
+
+static struct orion_watchdog_data orion_data = {
+	.plat_start = orion_data_wdt_start,
+	.plat_stop = orion_data_wdt_stop,
 };
 
 static struct orion_watchdog_data armada380_data = {
@@ -260,6 +329,7 @@ static struct orion_watchdog_data armadaxp_data = {
 };
 
 static const struct udevice_id orion_wdt_ids[] = {
+	{ .compatible = "marvell,orion-wdt", .data = (ulong)&orion_data},
 	{ .compatible = "marvell,armada-380-wdt", .data = (ulong)&armada380_data},
 	{ .compatible = "marvell,armada-xp-wdt", .data = (ulong)&armadaxp_data},
 	{ }

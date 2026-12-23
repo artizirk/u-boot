@@ -308,11 +308,11 @@ config WDT_OMAP3
 
 config WDT_ORION
 	bool "Orion watchdog timer support"
-	depends on WDT && ARCH_MVEBU
+	depends on WDT && (ARCH_MVEBU || ARCH_KIRKWOOD)
 	select CLK
 	help
 	  Select this to enable Orion watchdog timer, which can be found on some
-	  Marvell Armada chips.
+	  Marvell Orion/Kirkwood/Armada chips.
 
 config WDT_K3_RTI
 	bool "Texas Instruments K3 RTI watchdog"

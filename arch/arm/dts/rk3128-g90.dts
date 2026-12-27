@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * G90 handheld (Rockchip RK3128)
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include "rk3128.dtsi"
+
+/ {
+	model = "G90 RK3128 Handheld";
+	compatible = "rockchip,rk3128-g90", "rockchip,rk3128";
+
+	aliases {
+		mmc0 = &sdmmc;
+		mmc1 = &emmc;
+	};
+
+	chosen {
+		stdout-path = &uart1;
+	};
+
+	memory@60000000 {
+		device_type = "memory";
+		reg = <0x60000000 0x20000000>;
+	};
+
+	vcc_sys: regulator-vcc-sys {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_sys";
+		regulator-min-microvolt = <3000000>;
+		regulator-max-microvolt = <3000000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	vcc_sdmmc: regulator-vcc-sdmmc {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_sdmmc";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&gpio1 RK_PB6 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sdmmc_pwren>;
+		startup-delay-us = <1000>;
+	};
+
+	pwr_hold: regulator-pwr-hold {
+		compatible = "regulator-fixed";
+		regulator-name = "pwr_hold";
+		gpio = <&gpio0 RK_PD1 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pwr_ctrl_gpio>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	vcc_hub_5v: regulator-vcc-hub-5v {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc_hub_5v";
+		gpio = <&gpio0 RK_PB5 GPIO_ACTIVE_LOW>;
+		enable-active-high;
+		pinctrl-names = "default";
+		pinctrl-0 = <&usb_host_en>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&emmc {
+	bus-width = <8>;
+	cap-mmc-highspeed;
+	max-frequency = <50000000>;
+	disable-wp;
+	non-removable;
+	pinctrl-names = "default";
+	pinctrl-0 = <&emmc_clk &emmc_cmd &emmc_bus8>;
+	status = "okay";
+};
+
+&sdmmc {
+	bus-width = <4>;
+	cap-sd-highspeed;
+	max-frequency = <50000000>;
+	disable-wp;
+	no-sdio;
+	no-mmc;
+	vmmc-supply = <&vcc_sdmmc>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&sdmmc_clk &sdmmc_cmd &sdmmc_bus4 &sdmmc_det>;
+	status = "okay";
+};
+
+&uart1 {
+	status = "okay";
+};
+
+&usb2phy {
+	status = "okay";
+};
+
+&usb2phy_otg {
+	status = "okay";
+};
+
+&usb2phy_host {
+	phy-supply = <&vcc_hub_5v>;
+	status = "okay";
+};
+
+&usb_otg {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usb_host_ehci {
+	status = "okay";
+};
+
+&usb_host_ohci {
+	status = "okay";
+};
+
+&pinctrl {
+	pwr-gpio {
+		pwr_ctrl_gpio: pwr-ctrl-gpio {
+			rockchip,pins = <0 RK_PB0 RK_FUNC_GPIO &pcfg_pull_none>,
+					<0 RK_PD1 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+
+	usb2 {
+		usb_host_en: host-en {
+			rockchip,pins = <0 RK_PB5 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};

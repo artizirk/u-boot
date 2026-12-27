@@ -1,0 +1,12 @@
+if TARGET_G90_RK3128
+
+config SYS_BOARD
+	default "g90_rk3128"
+
+config SYS_VENDOR
+	default "rockchip"
+
+config SYS_CONFIG_NAME
+	default "g90_rk3128"
+
+endif

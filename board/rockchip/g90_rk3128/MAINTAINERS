@@ -1,0 +1,7 @@
+G90-RK3128
+M:	Arti Zirk <arti.zirk@gmail.com>
+S:	Maintained
+F:	board/rockchip/g90_rk3128
+F:	include/configs/g90_rk3128.h
+F:	configs/g90-rk3128_defconfig
+F:	arch/arm/dts/rk3128-g90.dts

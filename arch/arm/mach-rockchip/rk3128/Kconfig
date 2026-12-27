@@ -11,6 +11,13 @@ config TARGET_EVB_RK3128
 	  with full function and phisical connectors support like
 	  usb2.0 host ports, LVDS, JTAG, MAC, SDcard, HDMI, USB-2-serial...
 
+config TARGET_G90_RK3128
+	bool "G90 RK3128 handheld"
+	select BOARD_LATE_INIT
+	help
+	  Generic 7-inch G90 retro handheld based on the Rockchip RK3128,
+	  with a MIPI-DSI panel, SD card slot and eMMC.
+
 endchoice
 
 config ROCKCHIP_BOOT_MODE_REG
@@ -26,5 +33,6 @@ config SYS_MALLOC_F_LEN
 	default 0x0800
 
 source "board/rockchip/evb_rk3128/Kconfig"
+source "board/rockchip/g90_rk3128/Kconfig"
 
 endif

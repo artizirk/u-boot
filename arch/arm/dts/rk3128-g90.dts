@@ -14,7 +14,6 @@
 
 	aliases {
 		mmc0 = &sdmmc;
-		mmc1 = &emmc;
 	};
 
 	chosen {
@@ -106,18 +105,12 @@
 	};
 };
 
-&emmc {
-	bus-width = <8>;
-	cap-mmc-highspeed;
-	max-frequency = <50000000>;
-	disable-wp;
-	non-removable;
-	pinctrl-names = "default";
-	pinctrl-0 = <&emmc_clk &emmc_cmd &emmc_bus8>;
-	status = "okay";
-};
-
 &sdmmc {
+	/*
+	 * RK3128's DWMMC has an external DMA interface (HCON[17:16] = 1),
+	 * which U-Boot's dw_mmc driver does not support; use FIFO mode.
+	 */
+	fifo-mode;
 	bus-width = <4>;
 	cap-sd-highspeed;
 	max-frequency = <50000000>;

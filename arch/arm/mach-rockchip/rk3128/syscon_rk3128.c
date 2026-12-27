@@ -16,4 +16,5 @@ U_BOOT_DRIVER(syscon_rk3128) = {
 	.name = "rk3128_syscon",
 	.id = UCLASS_SYSCON,
 	.of_match = rk3128_syscon_ids,
+	.bind = dm_scan_fdt_dev,
 };

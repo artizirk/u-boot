@@ -26,6 +26,42 @@
 		reg = <0x60000000 0x20000000>;
 	};
 
+	leds {
+		compatible = "gpio-leds";
+		pinctrl-names = "default";
+		pinctrl-0 = <&led_pins>;
+
+		led_rgb_red: led-rgb-red {
+			label = "rgb-red";
+			gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+
+		led_rgb_green: led-rgb-green {
+			label = "rgb-green";
+			gpios = <&gpio1 RK_PA7 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+
+		led_rgb_blue: led-rgb-blue {
+			label = "rgb-blue";
+			gpios = <&gpio3 RK_PC4 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+
+		led_charge_red: led-charge-red {
+			label = "charge-red";
+			gpios = <&gpio2 RK_PD2 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+
+		led_charge_blue: led-charge-blue {
+			label = "charge-blue";
+			gpios = <&gpio2 RK_PD3 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+	};
+
 	vcc_sys: regulator-vcc-sys {
 		compatible = "regulator-fixed";
 		regulator-name = "vcc_sys";
@@ -125,6 +161,16 @@
 };
 
 &pinctrl {
+	leds {
+		led_pins: led-pins {
+			rockchip,pins = <3 RK_PC5 RK_FUNC_GPIO &pcfg_pull_none>,
+					<1 RK_PA7 RK_FUNC_GPIO &pcfg_pull_none>,
+					<3 RK_PC4 RK_FUNC_GPIO &pcfg_pull_none>,
+					<2 RK_PD2 RK_FUNC_GPIO &pcfg_pull_none>,
+					<2 RK_PD3 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+
 	pwr-gpio {
 		pwr_ctrl_gpio: pwr-ctrl-gpio {
 			rockchip,pins = <0 RK_PB0 RK_FUNC_GPIO &pcfg_pull_none>,

@@ -127,6 +127,11 @@
 	status = "okay";
 };
 
+&watchdog {
+	timeout-sec = <20>;
+	status = "okay";
+};
+
 &usb2phy {
 	status = "okay";
 };

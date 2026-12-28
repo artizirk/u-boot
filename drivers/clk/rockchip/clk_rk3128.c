@@ -356,6 +356,7 @@ static ulong rk3128_peri_get_pclk(struct rk3128_cru *cru, ulong clk_id)
 	case PCLK_I2C2:
 	case PCLK_I2C3:
 	case PCLK_PWM:
+	case PCLK_WDT:
 		con = readl(&cru->cru_clksel_con[10]);
 		div = con >> 12 & 0x3;
 		break;
@@ -380,6 +381,7 @@ static ulong rk3128_peri_set_pclk(struct rk3128_cru *cru, ulong clk_id, uint hz)
 	case PCLK_I2C2:
 	case PCLK_I2C3:
 	case PCLK_PWM:
+	case PCLK_WDT:
 		rk_setreg(&cru->cru_clksel_con[10],
 			  ((src_clk_div - 1) << 12));
 		break;
@@ -501,6 +503,7 @@ static ulong rk3128_clk_get_rate(struct clk *clk)
 	case PCLK_I2C2:
 	case PCLK_I2C3:
 	case PCLK_PWM:
+	case PCLK_WDT:
 		return rk3128_peri_get_pclk(priv->cru, clk->id);
 	case SCLK_SARADC:
 		return rk3128_saradc_get_clk(priv->cru);
@@ -540,6 +543,7 @@ static ulong rk3128_clk_set_rate(struct clk *clk, ulong rate)
 	case PCLK_I2C2:
 	case PCLK_I2C3:
 	case PCLK_PWM:
+	case PCLK_WDT:
 		new_rate = rk3128_peri_set_pclk(priv->cru, clk->id, rate);
 		break;
 	case SCLK_SARADC:
@@ -552,7 +556,39 @@ static ulong rk3128_clk_set_rate(struct clk *clk, ulong rate)
 	return new_rate;
 }
 
+static int rk3128_clk_enable(struct clk *clk)
+{
+	struct rk3128_clk_priv *priv = dev_get_priv(clk->dev);
+
+	switch (clk->id) {
+	case PCLK_WDT:
+		rk_clrreg(&priv->cru->cru_clkgate_con[7], 1 << 15);
+		break;
+	default:
+		break;
+	}
+
+	return 0;
+}
+
+static int rk3128_clk_disable(struct clk *clk)
+{
+	struct rk3128_clk_priv *priv = dev_get_priv(clk->dev);
+
+	switch (clk->id) {
+	case PCLK_WDT:
+		rk_setreg(&priv->cru->cru_clkgate_con[7], 1 << 15);
+		break;
+	default:
+		break;
+	}
+
+	return 0;
+}
+
 static struct clk_ops rk3128_clk_ops = {
+	.disable	= rk3128_clk_disable,
+	.enable		= rk3128_clk_enable,
 	.get_rate	= rk3128_clk_get_rate,
 	.set_rate	= rk3128_clk_set_rate,
 };

@@ -30,7 +30,10 @@ obj-$(CONFIG_MMC_DW)			+= dw_mmc.o
 obj-$(CONFIG_MMC_DW_CORTINA)		+= ca_dw_mmc.o
 obj-$(CONFIG_MMC_DW_EXYNOS)		+= exynos_dw_mmc.o
 obj-$(CONFIG_MMC_DW_K3)			+= hi6220_dw_mmc.o
-obj-$(CONFIG_MMC_DW_ROCKCHIP)		+= rockchip_dw_mmc.o rockchip_pl330.o
+obj-$(CONFIG_MMC_DW_ROCKCHIP)		+= rockchip_dw_mmc.o
+ifndef CONFIG_XPL_BUILD
+obj-$(CONFIG_MMC_DW_ROCKCHIP_PL330)	+= rockchip_pl330.o
+endif
 obj-$(CONFIG_MMC_DW_SOCFPGA)		+= socfpga_dw_mmc.o
 obj-$(CONFIG_MMC_DW_SNPS)		+= snps_dw_mmc.o
 obj-$(CONFIG_FSL_ESDHC) += fsl_esdhc.o

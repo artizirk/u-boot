@@ -293,6 +293,14 @@ config MMC_DW_ROCKCHIP
 	  SD 3.0, SDIO 3.0 and MMC 4.5 and supports common eMMC chips as well
 	  as removeable SD and micro-SD cards.
 
+config MMC_DW_ROCKCHIP_PL330
+	bool "Rockchip RK3128 PL330 external DMA support"
+	depends on MMC_DW_ROCKCHIP
+	default y if ROCKCHIP_RK3128
+	help
+	  Support the external PL330 DMA controller used by the RK3128 DW MMC
+	  controller. This is not needed in SPL/TPL.
+
 config MMC_SDHCI_ADI
 	bool "ADI SD/MMC controller support"
 	depends on ARCH_SC5XX

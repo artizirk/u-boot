@@ -106,11 +106,6 @@
 };
 
 &sdmmc {
-	/*
-	 * RK3128's DWMMC has an external DMA interface (HCON[17:16] = 1),
-	 * which U-Boot's dw_mmc driver does not support; use FIFO mode.
-	 */
-	fifo-mode;
 	bus-width = <4>;
 	cap-sd-highspeed;
 	max-frequency = <50000000>;

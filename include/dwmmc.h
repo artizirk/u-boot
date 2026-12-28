@@ -194,6 +194,11 @@ struct dwmci_idmac_regs {
  * @dma_64bit_address: Whether DMA supports 64-bit address mode or not
  * @volt_switching: Whether SD voltage switching is in process or not
  * @regs:	Registers that can vary for different DW MMC block versions
+ * @ext_dma:	Use the board's external DMA engine (HCON external interface)
+ * @ext_dma_init: Initialise the external DMA engine (optional)
+ * @ext_dma_start: Arm an external DMA transfer before the MMC command starts
+ * @ext_dma_wait: Wait for the external DMA transfer to complete
+ * @ext_dma_stop: Abort/clean up an external DMA transfer
  */
 struct dwmci_host {
 	const char *name;
@@ -233,7 +238,13 @@ struct dwmci_host {
 	bool fifo_mode;
 	bool dma_64bit_address;
 	bool volt_switching;
+	bool ext_dma;
 	const struct dwmci_idmac_regs *regs;
+	int (*ext_dma_init)(struct dwmci_host *host);
+	int (*ext_dma_start)(struct dwmci_host *host, ulong mem_addr,
+			     size_t len, bool write);
+	int (*ext_dma_wait)(struct dwmci_host *host, ulong timeout_ms);
+	void (*ext_dma_stop)(struct dwmci_host *host);
 };
 
 static inline void dwmci_writel(struct dwmci_host *host, int reg, u32 val)

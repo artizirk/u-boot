@@ -570,6 +570,9 @@ static int rk3128_clk_enable(struct clk *clk)
 	struct rk3128_clk_priv *priv = dev_get_priv(clk->dev);
 
 	switch (clk->id) {
+	case ACLK_DMAC:
+		rk_clrreg(&priv->cru->cru_clkgate_con[5], 1 << 1);
+		break;
 	case PCLK_WDT:
 		rk_clrreg(&priv->cru->cru_clkgate_con[7], 1 << 15);
 		break;
@@ -585,6 +588,9 @@ static int rk3128_clk_disable(struct clk *clk)
 	struct rk3128_clk_priv *priv = dev_get_priv(clk->dev);
 
 	switch (clk->id) {
+	case ACLK_DMAC:
+		rk_setreg(&priv->cru->cru_clkgate_con[5], 1 << 1);
+		break;
 	case PCLK_WDT:
 		rk_setreg(&priv->cru->cru_clkgate_con[7], 1 << 15);
 		break;

@@ -214,7 +214,8 @@ static unsigned int dwmci_get_timeout(struct mmc *mmc, const unsigned int size)
 	return timeout;
 }
 
-static int dwmci_data_transfer(struct dwmci_host *host, struct mmc_data *data)
+static int dwmci_data_transfer(struct dwmci_host *host, struct mmc_data *data,
+			       bool fifo_mode)
 {
 	struct mmc *mmc = host->mmc;
 	int ret = 0;
@@ -241,7 +242,7 @@ static int dwmci_data_transfer(struct dwmci_host *host, struct mmc_data *data)
 			break;
 		}
 
-		if (host->fifo_mode && size) {
+		if (fifo_mode && size) {
 			len = 0;
 			if (data->flags == MMC_DATA_READ &&
 			    (mask & (DWMCI_INTMSK_RXDR | DWMCI_INTMSK_DTO))) {
@@ -305,6 +306,55 @@ static int dwmci_data_transfer(struct dwmci_host *host, struct mmc_data *data)
 	return ret;
 }
 
+static int dwmci_prepare_ext_dma(struct dwmci_host *host, struct mmc_data *data,
+				 void *bounce_buffer)
+{
+	size_t len = data->blocksize * data->blocks;
+	bool write = data->flags & MMC_DATA_WRITE;
+	u32 ctrl;
+	int ret;
+
+	dwmci_wait_reset(host, DWMCI_CTRL_FIFO_RESET);
+	dwmci_writel(host, DWMCI_RINTSTS, DWMCI_INTMSK_ALL);
+	dwmci_writel(host, DWMCI_BLKSIZ, data->blocksize);
+	dwmci_writel(host, DWMCI_BYTCNT, len);
+
+	ctrl = dwmci_readl(host, DWMCI_CTRL);
+	ctrl &= ~DWMCI_IDMAC_EN;
+	ctrl |= DWMCI_DMA_EN;
+	dwmci_writel(host, DWMCI_CTRL, ctrl);
+
+	ret = host->ext_dma_start(host, (ulong)virt_to_phys(bounce_buffer), len,
+				  write);
+	if (ret) {
+		ctrl &= ~DWMCI_DMA_EN;
+		dwmci_writel(host, DWMCI_CTRL, ctrl);
+	}
+	return ret;
+}
+
+static int dwmci_ext_dma_transfer(struct dwmci_host *host,
+				  struct mmc_data *data, int data_ret,
+				  struct bounce_buffer *bbstate)
+{
+	int ret = data_ret;
+	u32 ctrl;
+
+	if (!ret && host->ext_dma_wait)
+		ret = host->ext_dma_wait(host,
+					 dwmci_get_timeout(host->mmc,
+					 data->blocksize * data->blocks));
+	else if (ret && host->ext_dma_stop)
+		host->ext_dma_stop(host);
+
+	ctrl = dwmci_readl(host, DWMCI_CTRL);
+	ctrl &= ~DWMCI_DMA_EN;
+	dwmci_writel(host, DWMCI_CTRL, ctrl);
+
+	bounce_buffer_stop(bbstate);
+	return ret;
+}
+
 static int dwmci_dma_transfer(struct dwmci_host *host, uint flags,
 			      struct bounce_buffer *bbstate)
 {
@@ -362,16 +412,26 @@ static void dwmci_wait_while_busy(struct dwmci_host *host, struct mmc_cmd *cmd)
 static int dwmci_send_cmd_common(struct dwmci_host *host, struct mmc_cmd *cmd,
 				 struct mmc_data *data, void *cur_idmac)
 {
-	int ret, flags = 0, i;
+	int ret = 0, flags = 0, i;
 	u32 retry = 100000;
-	u32 mask;
+	u32 mask, ctrl;
 	struct bounce_buffer bbstate;
+	bool use_fifo = host->fifo_mode;
+	bool bb_started = false;
+
+	if ((cmd->resp_type & MMC_RSP_136) && (cmd->resp_type & MMC_RSP_BUSY))
+		return -EBUSY;
+
+	/* External DMA needs word-aligned buffers; use PIO for tiny/odd data. */
+	if (data && host->ext_dma &&
+	    ((data->blocksize * data->blocks) & 3))
+		use_fifo = true;
 
 	dwmci_wait_while_busy(host, cmd);
 	dwmci_writel(host, DWMCI_RINTSTS, DWMCI_INTMSK_ALL);
 
 	if (data) {
-		if (host->fifo_mode) {
+		if (use_fifo) {
 			dwmci_writel(host, DWMCI_BLKSIZ, data->blocksize);
 			dwmci_writel(host, DWMCI_BYTCNT,
 				     data->blocksize * data->blocks);
@@ -391,9 +451,19 @@ static int dwmci_send_cmd_common(struct dwmci_host *host, struct mmc_cmd *cmd,
 
 			if (ret)
 				return ret;
+			bb_started = true;
 
-			dwmci_prepare_data(host, data, cur_idmac,
-					   bbstate.bounce_buffer);
+			if (host->ext_dma) {
+				ret = dwmci_prepare_ext_dma(host, data,
+							    bbstate.bounce_buffer);
+				if (ret) {
+					bounce_buffer_stop(&bbstate);
+					return ret;
+				}
+			} else {
+				dwmci_prepare_data(host, data, cur_idmac,
+						   bbstate.bounce_buffer);
+			}
 		}
 	}
 
@@ -401,9 +471,6 @@ static int dwmci_send_cmd_common(struct dwmci_host *host, struct mmc_cmd *cmd,
 
 	if (data)
 		flags = dwmci_set_transfer_mode(host, data);
-
-	if ((cmd->resp_type & MMC_RSP_136) && (cmd->resp_type & MMC_RSP_BUSY))
-		return -EBUSY;
 
 	if (cmd->cmdidx == MMC_CMD_STOP_TRANSMISSION)
 		flags |= DWMCI_CMD_ABORT_STOP;
@@ -444,7 +511,8 @@ static int dwmci_send_cmd_common(struct dwmci_host *host, struct mmc_cmd *cmd,
 
 	if (i == retry) {
 		debug("%s: Timeout\n", __func__);
-		return -ETIMEDOUT;
+		ret = -ETIMEDOUT;
+		goto abort;
 	}
 
 	if (mask & DWMCI_INTMSK_RTO) {
@@ -457,14 +525,17 @@ static int dwmci_send_cmd_common(struct dwmci_host *host, struct mmc_cmd *cmd,
 		 * CMD8, please keep that in mind.
 		 */
 		debug("%s: Response Timeout\n", __func__);
-		return -ETIMEDOUT;
+		ret = -ETIMEDOUT;
+		goto abort;
 	} else if (mask & DWMCI_INTMSK_RE) {
 		debug("%s: Response Error\n", __func__);
-		return -EIO;
+		ret = -EIO;
+		goto abort;
 	} else if ((cmd->resp_type & MMC_RSP_CRC) &&
 		   (mask & DWMCI_INTMSK_RCRC)) {
 		debug("%s: Response CRC Error\n", __func__);
-		return -EIO;
+		ret = -EIO;
+		goto abort;
 	}
 
 	if (cmd->resp_type & MMC_RSP_PRESENT) {
@@ -479,13 +550,30 @@ static int dwmci_send_cmd_common(struct dwmci_host *host, struct mmc_cmd *cmd,
 	}
 
 	if (data) {
-		ret = dwmci_data_transfer(host, data);
-		if (!host->fifo_mode)
-			ret = dwmci_dma_transfer(host, data->flags, &bbstate);
+		ret = dwmci_data_transfer(host, data, use_fifo);
+		if (!use_fifo) {
+			if (host->ext_dma)
+				ret = dwmci_ext_dma_transfer(host, data, ret,
+							     &bbstate);
+			else
+				ret = dwmci_dma_transfer(host, data->flags,
+							 &bbstate);
+		}
 	}
 
 	udelay(100);
+	return ret;
 
+abort:
+	if (data && bb_started) {
+		if (host->ext_dma && host->ext_dma_stop)
+			host->ext_dma_stop(host);
+		ctrl = dwmci_readl(host, DWMCI_CTRL);
+		ctrl &= ~(DWMCI_DMA_EN | DWMCI_IDMAC_EN);
+		dwmci_writel(host, DWMCI_CTRL, ctrl);
+		bounce_buffer_stop(&bbstate);
+	}
+	udelay(100);
 	return ret;
 }
 
@@ -679,12 +767,43 @@ static void dwmci_init_fifo(struct dwmci_host *host)
 
 static void dwmci_init_dma(struct dwmci_host *host)
 {
-	int addr_config;
+	u32 hcon, dma_if;
+	int addr_config, ext_ret = -ENODEV;
 
 	if (host->fifo_mode)
 		return;
 
-	addr_config = (dwmci_readl(host, DWMCI_HCON) >> 27) & 0x1;
+	hcon = dwmci_readl(host, DWMCI_HCON);
+	dma_if = (hcon >> 16) & 0x3;
+	if (dma_if != 0) {
+		/*
+		 * HCON[17:16] != 0 means the controller uses an external DMA
+		 * engine (Synopsys DWDMA or generic/GDMA), not its internal
+		 * IDMAC.  Use the platform engine when available; otherwise
+		 * fall back to the FIFO/PIO path instead of writing to IDMAC
+		 * registers that do not exist on this instantiation.
+		 */
+		if (dma_if == 1 || dma_if == 2) {
+			if (host->ext_dma_init && host->ext_dma_start &&
+			    host->ext_dma_wait)
+				ext_ret = host->ext_dma_init(host);
+			if (!ext_ret) {
+				host->ext_dma = true;
+				debug("%s: using external DMA controller\n",
+				      __func__);
+				return;
+			}
+			printf("MMC: %s: external DMA unavailable (%d), using FIFO\n",
+			       host->name ? host->name : "dwmmc", ext_ret);
+		} else {
+			debug("%s: no DMA interface, using FIFO mode\n",
+			      host->name ? host->name : "dwmmc");
+		}
+		host->fifo_mode = true;
+		return;
+	}
+
+	addr_config = (hcon >> 27) & 0x1;
 	if (addr_config == 1) {
 		host->dma_64bit_address = true;
 		host->regs = &dwmci_idmac_regs64;

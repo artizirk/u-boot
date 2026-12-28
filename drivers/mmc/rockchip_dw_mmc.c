@@ -17,6 +17,8 @@
 #include <asm/arch-rockchip/periph.h>
 #include <linux/delay.h>
 #include <linux/err.h>
+#include <asm/io.h>
+#include "rockchip_pl330.h"
 
 struct rockchip_mmc_plat {
 #if CONFIG_IS_ENABLED(OF_PLATDATA)
@@ -32,6 +34,12 @@ struct rockchip_dwmmc_priv {
 	int fifo_depth;
 	bool fifo_mode;
 	u32 minmax[2];
+	struct rockchip_pl330 pl330;
+	struct clk dma_clk;
+	void *dma_base;
+	u32 dma_periph;
+	bool has_ext_dma;
+	bool has_dma_clk;
 };
 
 static uint rockchip_dwmmc_get_mmc_clk(struct dwmci_host *host, uint freq)
@@ -57,10 +65,59 @@ static uint rockchip_dwmmc_get_mmc_clk(struct dwmci_host *host, uint freq)
 	return freq;
 }
 
+static int rockchip_dwmmc_ext_dma_init(struct dwmci_host *host)
+{
+	struct udevice *dev = host->priv;
+	struct rockchip_dwmmc_priv *priv = dev_get_priv(dev);
+	int ret;
+
+	if (!priv->has_ext_dma)
+		return -ENODEV;
+
+	if (priv->has_dma_clk) {
+		ret = clk_enable(&priv->dma_clk);
+		if (ret && ret != -ENOSYS)
+			return ret;
+	}
+
+	/* 8 x 4-byte beats matches MSIZE(2) used by dwmci_init_fifo(). */
+	return rockchip_pl330_init(&priv->pl330, priv->dma_base,
+				   priv->dma_periph, 8);
+}
+
+static int rockchip_dwmmc_ext_dma_start(struct dwmci_host *host,
+					ulong mem_addr, size_t len, bool write)
+{
+	struct udevice *dev = host->priv;
+	struct rockchip_dwmmc_priv *priv = dev_get_priv(dev);
+	ulong fifo_addr = (ulong)virt_to_phys(host->ioaddr) + DWMCI_DATA;
+
+	return rockchip_pl330_start(&priv->pl330, mem_addr, fifo_addr, len,
+				     write);
+}
+
+static int rockchip_dwmmc_ext_dma_wait(struct dwmci_host *host,
+				       ulong timeout_ms)
+{
+	struct udevice *dev = host->priv;
+	struct rockchip_dwmmc_priv *priv = dev_get_priv(dev);
+
+	return rockchip_pl330_wait(&priv->pl330, timeout_ms);
+}
+
+static void rockchip_dwmmc_ext_dma_stop(struct dwmci_host *host)
+{
+	struct udevice *dev = host->priv;
+	struct rockchip_dwmmc_priv *priv = dev_get_priv(dev);
+
+	rockchip_pl330_stop(&priv->pl330);
+}
+
 static int rockchip_dwmmc_of_to_plat(struct udevice *dev)
 {
 	struct rockchip_dwmmc_priv *priv = dev_get_priv(dev);
 	struct dwmci_host *host = &priv->host;
+	struct ofnode_phandle_args args;
 
 	if (!CONFIG_IS_ENABLED(OF_REAL))
 		return 0;
@@ -82,6 +139,24 @@ static int rockchip_dwmmc_of_to_plat(struct udevice *dev)
 	if (priv->fifo_depth < 0)
 		return log_msg_ret("rkp", -EINVAL);
 	priv->fifo_mode = dev_read_bool(dev, "fifo-mode");
+
+	if (!priv->fifo_mode &&
+	    !ofnode_parse_phandle_with_args(dev_ofnode(dev), "dmas",
+					    "#dma-cells", 0, 0, &args) &&
+	    ofnode_valid(args.node) && args.args_count >= 1) {
+		fdt_addr_t dma_addr = ofnode_get_addr(args.node);
+
+		if (dma_addr != (fdt_addr_t)-1 && dma_addr) {
+			priv->dma_base = (void *)(uintptr_t)dma_addr;
+			priv->dma_periph = args.args[0];
+			priv->has_ext_dma = true;
+			if (!clk_get_by_index_nodev(args.node, 0,
+						    &priv->dma_clk))
+				priv->has_dma_clk = true;
+			else
+				log_debug("%s: no DMA clock\n", dev->name);
+		}
+	}
 
 #ifdef CONFIG_XPL_BUILD
 	if (!priv->fifo_mode)
@@ -138,6 +213,13 @@ static int rockchip_dwmmc_probe(struct udevice *dev)
 		return log_msg_ret("clk", ret);
 	host->fifo_depth = priv->fifo_depth;
 	host->fifo_mode = priv->fifo_mode;
+
+	if (priv->has_ext_dma) {
+		host->ext_dma_init = rockchip_dwmmc_ext_dma_init;
+		host->ext_dma_start = rockchip_dwmmc_ext_dma_start;
+		host->ext_dma_wait = rockchip_dwmmc_ext_dma_wait;
+		host->ext_dma_stop = rockchip_dwmmc_ext_dma_stop;
+	}
 
 #if CONFIG_IS_ENABLED(MMC_PWRSEQ)
 	/* Enable power if needed */

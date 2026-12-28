@@ -31,10 +31,11 @@ struct designware_wdt_priv {
 static int designware_wdt_settimeout(void __iomem *base, unsigned int clk_khz,
 				     unsigned int timeout)
 {
+	u64 ticks = (u64)timeout * clk_khz;
 	signed int i;
 
 	/* calculate the timeout range value */
-	i = fls(timeout * clk_khz - 1) - 16;
+	i = fls64(ticks ? ticks - 1 : 0) - 16;
 	i = clamp(i, 0, 15);
 
 	writel(i | (i << 4), base + DW_WDT_TORR);

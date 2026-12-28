@@ -16,7 +16,7 @@ config TARGET_G90_RK3128
 	select BOARD_LATE_INIT
 	help
 	  Generic 7-inch G90 retro handheld based on the Rockchip RK3128,
-	  with a MIPI-DSI panel, SD card slot and eMMC.
+	  with a MIPI-DSI panel and SD card slot.
 
 endchoice
 

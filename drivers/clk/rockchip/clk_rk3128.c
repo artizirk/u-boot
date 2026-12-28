@@ -285,14 +285,12 @@ static ulong rockchip_mmc_get_clk(struct rk3128_cru *cru, uint clk_general_rate,
 	u32 con;
 
 	switch (periph) {
-	case HCLK_EMMC:
 	case SCLK_EMMC:
 	case SCLK_EMMC_SAMPLE:
 		con = readl(&cru->cru_clksel_con[12]);
 		mux = (con & EMMC_PLL_MASK) >> EMMC_PLL_SHIFT;
 		div = (con & EMMC_DIV_MASK) >> EMMC_DIV_SHIFT;
 		break;
-	case HCLK_SDMMC:
 	case SCLK_SDMMC:
 		con = readl(&cru->cru_clksel_con[11]);
 		mux = (con & MMC0_PLL_MASK) >> MMC0_PLL_SHIFT;
@@ -314,25 +312,31 @@ static ulong rockchip_mmc_set_clk(struct rk3128_cru *cru, uint clk_general_rate,
 
 	debug("%s: clk_general_rate=%u\n", __func__, clk_general_rate);
 
-	/* mmc clock defaulg div 2 internal, need provide double in cru */
+	if (!freq)
+		return -EINVAL;
+
+	/* mmc clock default div 2 internal, need provide double in cru.
+	 * The CRU divider fields are 6 bits, so the largest divider is 64. */
 	src_clk_div = DIV_ROUND_UP(clk_general_rate / 2, freq);
 
-	if (src_clk_div > 128) {
+	if (src_clk_div > 64) {
 		src_clk_div = DIV_ROUND_UP(OSC_HZ / 2, freq);
 		mux = EMMC_SEL_24M;
 	} else {
 		mux = EMMC_SEL_GPLL;
 	}
+	if (src_clk_div < 1)
+		src_clk_div = 1;
+	if (src_clk_div > 64)
+		src_clk_div = 64;
 
 	switch (periph) {
-	case HCLK_EMMC:
 	case SCLK_EMMC:
 		rk_clrsetreg(&cru->cru_clksel_con[12],
 			     EMMC_PLL_MASK | EMMC_DIV_MASK,
 			     mux << EMMC_PLL_SHIFT |
 			     (src_clk_div - 1) << EMMC_DIV_SHIFT);
 		break;
-	case HCLK_SDMMC:
 	case SCLK_SDMMC:
 		rk_clrsetreg(&cru->cru_clksel_con[11],
 			     MMC0_PLL_MASK | MMC0_DIV_MASK,
@@ -365,15 +369,23 @@ static ulong rk3128_peri_get_pclk(struct rk3128_cru *cru, ulong clk_id)
 		return -EINVAL;
 	}
 
-	return DIV_TO_RATE(PERI_ACLK_HZ, div);
+	/* PCLK_PERI divider is power-of-two encoded: field 0..3 = /1../8. */
+	return PERI_ACLK_HZ >> div;
 }
 
 static ulong rk3128_peri_set_pclk(struct rk3128_cru *cru, ulong clk_id, uint hz)
 {
-	int src_clk_div;
+	unsigned int div, val = 0;
 
-	src_clk_div = PERI_ACLK_HZ / hz;
-	assert(src_clk_div - 1 < 4);
+	if (!hz)
+		return -EINVAL;
+	div = DIV_ROUND_UP(PERI_ACLK_HZ, hz);
+	while (val < 3 && (1U << val) < div)
+		val++;
+	if ((1U << val) < div) {
+		printf("PCLK rate %u Hz is too low\n", hz);
+		return -EINVAL;
+	}
 
 	switch (clk_id) {
 	case PCLK_I2C0:
@@ -382,15 +394,16 @@ static ulong rk3128_peri_set_pclk(struct rk3128_cru *cru, ulong clk_id, uint hz)
 	case PCLK_I2C3:
 	case PCLK_PWM:
 	case PCLK_WDT:
-		rk_setreg(&cru->cru_clksel_con[10],
-			  ((src_clk_div - 1) << 12));
+		rk_clrsetreg(&cru->cru_clksel_con[10],
+			     PERI_PCLK_DIV_MASK,
+			     val << PERI_PCLK_DIV_SHIFT);
 		break;
 	default:
 		printf("do not support this peripheral bus\n");
 		return -EINVAL;
 	}
 
-	return DIV_TO_RATE(PERI_ACLK_HZ, src_clk_div);
+	return PERI_ACLK_HZ >> val;
 }
 
 static ulong rk3128_saradc_get_clk(struct rk3128_cru *cru)
@@ -490,10 +503,8 @@ static ulong rk3128_clk_get_rate(struct clk *clk)
 	switch (clk->id) {
 	case 0 ... 63:
 		return rkclk_pll_get_rate(priv->cru, clk->id);
-	case HCLK_EMMC:
 	case SCLK_EMMC:
 	case SCLK_EMMC_SAMPLE:
-	case HCLK_SDMMC:
 	case SCLK_SDMMC:
 		return rockchip_mmc_get_clk(priv->cru,
 				rkclk_pll_get_rate(priv->cru, CLK_GENERAL),
@@ -531,9 +542,7 @@ static ulong rk3128_clk_set_rate(struct clk *clk, ulong rate)
 		new_rate = rk3128_vop_set_clk(priv->cru,
 					      clk->id, rate);
 		break;
-	case HCLK_EMMC:
 	case SCLK_EMMC:
-	case HCLK_SDMMC:
 	case SCLK_SDMMC:
 		new_rate = rockchip_mmc_set_clk(priv->cru, gclk_rate,
 						clk->id, rate);

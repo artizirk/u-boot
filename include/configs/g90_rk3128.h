@@ -6,7 +6,7 @@
 #ifndef __G90_RK3128_H
 #define __G90_RK3128_H
 
-#define BOOT_TARGETS	"mmc0 mmc1 usb"
+#define BOOT_TARGETS	"mmc0 usb"
 
 #include <configs/rk3128_common.h>
 

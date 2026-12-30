@@ -33,7 +33,7 @@
 		led_rgb_red: led-rgb-red {
 			label = "rgb-red";
 			gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_HIGH>;
-			default-state = "off";
+			default-state = "on";
 		};
 
 		led_rgb_green: led-rgb-green {

@@ -10,7 +10,10 @@
 #include <log.h>
 #include <mmc.h>
 #include <net-common.h>
+#include <asm/arch-rockchip/hardware.h>
 #include <asm/cache.h>
+#include <asm/io.h>
+#include <linux/bitops.h>
 #include <linux/string.h>
 
 /* Rockchip SD/eMMC vendor storage layout (same as the Rockchip BSP). */
@@ -162,6 +165,47 @@ static void g90_set_factory_mac(void)
 		return;
 
 	printf("G90: WiFi MAC %pM from vendor storage\n", mac);
+}
+
+#define RK3128_GRF_BASE		0x20008000
+#define RK3128_GPIO1_BASE	0x20080000
+#define RK3128_GPIO3_BASE	0x20088000
+#define GRF_GPIO1A_IOMUX	0x0b8
+#define GRF_GPIO3C_IOMUX	0x0e0
+#define RK_GPIO_SWPORT_DR	0x00
+#define RK_GPIO_SWPORT_DDR	0x04
+
+/*
+ * Drive the RGB LED red right after early DM init, before environment, MMC,
+ * timer, console and bootdelay setup.  The LED pins are GPIO1_A7 (green) and
+ * GPIO3_C5/C4 (red/blue); put all three in a known low-output state, then
+ * mux and drive red (GPIO3_C5) high.  The U-Boot LED device has
+ * default-state "on", so driver-model autoprobe keeps red lit until Linux's
+ * g90-gamepad driver takes over and starts its colour loop in red.
+ */
+int board_early_init_f(void)
+{
+	u32 gpio1 = RK3128_GPIO1_BASE;
+	u32 gpio3 = RK3128_GPIO3_BASE;
+
+	/* RK3128 GRF iomux registers use hiword write-enable masks. */
+	rk_clrreg(RK3128_GRF_BASE + GRF_GPIO1A_IOMUX, 3u << 14);
+	rk_clrreg(RK3128_GRF_BASE + GRF_GPIO3C_IOMUX,
+		  (3u << 8) | (3u << 10));
+
+	/* Green (GPIO1_A7) off, blue (GPIO3_C4) off, red (GPIO3_C5) on. */
+	writel(readl(gpio1 + RK_GPIO_SWPORT_DR) & ~BIT(7),
+	       gpio1 + RK_GPIO_SWPORT_DR);
+	writel(readl(gpio1 + RK_GPIO_SWPORT_DDR) | BIT(7),
+	       gpio1 + RK_GPIO_SWPORT_DDR);
+	writel(readl(gpio3 + RK_GPIO_SWPORT_DR) & ~(BIT(20) | BIT(21)),
+	       gpio3 + RK_GPIO_SWPORT_DR);
+	writel(readl(gpio3 + RK_GPIO_SWPORT_DDR) | (BIT(20) | BIT(21)),
+	       gpio3 + RK_GPIO_SWPORT_DDR);
+	writel(readl(gpio3 + RK_GPIO_SWPORT_DR) | BIT(21),
+	       gpio3 + RK_GPIO_SWPORT_DR);
+
+	return 0;
 }
 
 int rk_board_late_init(void)
